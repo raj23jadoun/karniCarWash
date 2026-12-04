@@ -8,6 +8,11 @@ import type { BusinessSettings } from "@/lib/business";
 const allowedStatuses = ["pending", "confirmed", "in_progress", "completed", "cancelled"] as const;
 type AdminResult = { ok: boolean; message: string };
 
+export type WashRecordInput = {
+  served_on: string; customer_name: string; customer_phone: string; vehicle_type: string;
+  vehicle_number: string; service_name: string; amount: number; payment_method: string; notes: string;
+};
+
 async function getAdminClient() {
   const supabase = await createSupabaseServerClient();
   const { data: { user }, error: userError } = await supabase.auth.getUser();
@@ -43,6 +48,38 @@ export async function updateBookingStatus(id: string, status: string): Promise<A
 
   revalidatePath("/admin");
   return { ok: true, message: "Booking status updated." };
+}
+
+export async function addWashRecord(formData: FormData): Promise<AdminResult> {
+  const row = {
+    served_on: String(formData.get("served_on") ?? ""),
+    customer_name: String(formData.get("customer_name") ?? "").trim(),
+    customer_phone: String(formData.get("customer_phone") ?? "").trim(),
+    vehicle_type: String(formData.get("vehicle_type") ?? "").trim(),
+    vehicle_number: String(formData.get("vehicle_number") ?? "").trim().toUpperCase(),
+    service_name: String(formData.get("service_name") ?? "").trim(),
+    amount: Number(formData.get("amount")),
+    payment_method: String(formData.get("payment_method") ?? "cash"),
+    notes: String(formData.get("notes") ?? "").trim()
+  };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(row.served_on) || row.customer_name.length > 120 || row.customer_phone.length > 30 || row.vehicle_type.length > 80 || row.vehicle_number.length > 20 || !row.service_name || row.service_name.length > 120 || !Number.isFinite(row.amount) || row.amount < 0 || row.amount > 1000000 || !["cash", "upi", "card", "other"].includes(row.payment_method) || row.notes.length > 500) {
+    return { ok: false, message: "Check the required fields and enter a valid wash amount." };
+  }
+  const supabase = await getAdminClient();
+  if (!supabase) return { ok: false, message: "Your admin session has expired. Sign in again." };
+  const { error } = await supabase.from("wash_records").insert(row);
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/admin");
+  return { ok: true, message: "Wash entry saved." };
+}
+
+export async function getWashRecords(from: string, to: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return { ok: false as const, message: "Choose a valid date range.", records: [] };
+  const supabase = await getAdminClient();
+  if (!supabase) return { ok: false as const, message: "Your admin session has expired. Sign in again.", records: [] };
+  const { data, error } = await supabase.from("wash_records").select("id,served_on,customer_name,customer_phone,vehicle_type,vehicle_number,service_name,amount,payment_method,notes,created_at").gte("served_on", from).lte("served_on", to).order("served_on", { ascending: false }).order("created_at", { ascending: false });
+  if (error) return { ok: false as const, message: error.message, records: [] };
+  return { ok: true as const, message: "", records: data ?? [] };
 }
 
 export async function addService(formData: FormData): Promise<AdminResult> {

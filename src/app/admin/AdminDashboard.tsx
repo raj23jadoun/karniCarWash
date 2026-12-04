@@ -2,7 +2,7 @@
 
 import { FormEvent, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { addService, adminSignOut, setServiceActive, updateBookingStatus, updateBusinessSettings } from "@/app/admin/actions";
+import { addService, addWashRecord, adminSignOut, getWashRecords, setServiceActive, updateBookingStatus, updateBusinessSettings } from "@/app/admin/actions";
 import type { BusinessSettings } from "@/lib/business";
 
 export type AdminBooking = {
@@ -20,6 +20,7 @@ export type AdminBooking = {
 };
 
 export type AdminService = { id: string; name: string; description: string | null; price: number; duration_minutes: number | null; is_active: boolean };
+export type AdminWashRecord = { id: string; served_on: string; customer_name: string | null; customer_phone: string | null; vehicle_type: string | null; vehicle_number: string | null; service_name: string; amount: number; payment_method: string; notes: string | null; created_at: string | null };
 type Summary = { total: number; pending: number; confirmed: number; completed: number };
 
 const statusLabels: Record<string, string> = {
@@ -63,9 +64,15 @@ function ArrowIcon() {
   return <svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M4 10h11m-4-4 4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 
-export function AdminDashboard({ bookings, services, summary, adminEmail, businessSettings, businessSettingsUnavailable }: { bookings: AdminBooking[]; services: AdminService[]; summary: Summary; adminEmail: string; businessSettings: BusinessSettings; businessSettingsUnavailable: boolean }) {
+export function AdminDashboard({ bookings, services, summary, adminEmail, businessSettings, businessSettingsUnavailable, washRecords, washRecordsUnavailable }: { bookings: AdminBooking[]; services: AdminService[]; summary: Summary; adminEmail: string; businessSettings: BusinessSettings; businessSettingsUnavailable: boolean; washRecords: AdminWashRecord[]; washRecordsUnavailable: boolean }) {
   const router = useRouter();
-  const [tab, setTab] = useState<"bookings" | "services" | "business">("bookings");
+  const indiaDateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const datePart = (type: string) => indiaDateParts.find(part => part.type === type)?.value ?? "00";
+  const todayIndia = `${datePart("year")}-${datePart("month")}-${datePart("day")}`;
+  const [tab, setTab] = useState<"bookings" | "wash" | "services" | "business">("wash");
+  const [records, setRecords] = useState(washRecords);
+  const [dateFrom, setDateFrom] = useState(`${todayIndia.slice(0, 7)}-01`);
+  const [dateTo, setDateTo] = useState(todayIndia);
   const [businessForm, setBusinessForm] = useState(businessSettings);
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -104,6 +111,31 @@ export function AdminDashboard({ bookings, services, summary, adminEmail, busine
     }
   }
 
+  async function submitWash(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setMessage("");
+    const form = event.currentTarget;
+    const result = await addWashRecord(new FormData(form));
+    setMessage(result.message);
+    if (result.ok) { form.reset(); await loadWashRange(); router.refresh(); }
+  }
+
+  async function loadWashRange(from = dateFrom, to = dateTo) {
+    if (from > to) { setMessage("The start date must be before the end date."); return; }
+    setMessage("");
+    const result = await getWashRecords(from, to);
+    if (result.ok) setRecords(result.records as AdminWashRecord[]);
+    else setMessage(result.message);
+  }
+
+  function setQuickRange(kind: "week" | "month") {
+    const end = new Date(`${todayIndia}T00:00:00Z`);
+    const start = new Date(end);
+    if (kind === "week") start.setUTCDate(end.getUTCDate() - ((end.getUTCDay() + 6) % 7));
+    else start.setUTCDate(1);
+    const from = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, "0")}-${String(start.getUTCDate()).padStart(2, "0")}`;
+    setDateFrom(from); setDateTo(todayIndia); void loadWashRange(from, todayIndia);
+  }
+
   async function submitBusinessSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setMessage("");
@@ -137,7 +169,7 @@ export function AdminDashboard({ bookings, services, summary, adminEmail, busine
     </header>
 
     <section className="admin-heading">
-      <div><div className="eyebrow"><span className="eyebrow-line" /> OPERATIONS OVERVIEW</div><h1>Booking dashboard<span>.</span></h1><p>Manage customer requests and service availability.</p></div>
+      <div><div className="eyebrow"><span className="eyebrow-line" /> OPERATIONS OVERVIEW</div><h1>Wash ledger<span>.</span></h1><p>Record every car serviced and review your daily accounts.</p></div>
       <a className="admin-site-link" href="/#booking">Open booking page <ArrowIcon /></a>
     </section>
 
@@ -145,13 +177,34 @@ export function AdminDashboard({ bookings, services, summary, adminEmail, busine
 
     <div className="admin-tabs" role="tablist" aria-label="Dashboard sections">
       <button type="button" role="tab" aria-selected={tab === "bookings"} className={tab === "bookings" ? "is-active" : ""} onClick={() => setTab("bookings")}>Bookings <span>{summary.total}</span></button>
+      <button type="button" role="tab" aria-selected={tab === "wash"} className={tab === "wash" ? "is-active" : ""} onClick={() => setTab("wash")}>Wash accounts</button>
       <button type="button" role="tab" aria-selected={tab === "services"} className={tab === "services" ? "is-active" : ""} onClick={() => setTab("services")}>Services <span>{services.length}</span></button>
       <button type="button" role="tab" aria-selected={tab === "business"} className={tab === "business" ? "is-active" : ""} onClick={() => setTab("business")}>Business settings</button>
     </div>
 
     {message && <p className="admin-feedback" role="status" aria-live="polite">{message}</p>}
 
-    {tab === "bookings" ? <section className="admin-panel" aria-label="Bookings">
+    {tab === "wash" ? <section className="admin-panel" aria-label="Wash accounts">
+      <div className="admin-panel-heading"><div><span className="admin-kicker">DAILY SERVICE REGISTER</span><h2>Record a car wash</h2><p>Add one entry each time a vehicle is serviced.</p></div></div>
+      {washRecordsUnavailable && <p className="admin-settings-notice">Wash ledger table is not set up yet. Run <code>supabase/wash_records.sql</code> in Supabase SQL Editor, then refresh.</p>}
+      <form onSubmit={submitWash} className="admin-service-form wash-entry-form">
+        <label className="field">Service date<input name="served_on" type="date" required defaultValue={todayIndia} /></label>
+        <label className="field">Service / wash<input name="service_name" list="wash-service-list" required maxLength={120} placeholder="e.g. Full wash" /></label>
+        <datalist id="wash-service-list">{services.map(service => <option key={service.id} value={service.name} />)}</datalist>
+        <label className="field">Amount received (₹)<input name="amount" type="number" min="0" max="1000000" step="0.01" required placeholder="0" /></label>
+        <label className="field">Payment method<select name="payment_method" defaultValue="cash"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="other">Other</option></select></label>
+        <label className="field">Customer name (optional)<input name="customer_name" maxLength={120} placeholder="Customer name" /></label>
+        <label className="field">Phone (optional)<input name="customer_phone" inputMode="tel" maxLength={30} placeholder="Phone number" /></label>
+        <label className="field">Vehicle type<input name="vehicle_type" maxLength={80} placeholder="e.g. Hatchback" /></label>
+        <label className="field">Vehicle number<input name="vehicle_number" maxLength={20} placeholder="e.g. RJ14 AB 1234" /></label>
+        <label className="field wash-notes">Notes (optional)<input name="notes" maxLength={500} placeholder="Anything to remember" /></label>
+        <button className="btn btn-primary" type="submit">Save wash entry <ArrowIcon /></button>
+      </form>
+      <div className="admin-panel-heading wash-report-heading"><div><span className="admin-kicker">WASH REPORT</span><h2>Cars and collection</h2><p>Choose a week, month, or any date range.</p></div></div>
+      <div className="wash-range-controls"><button className="btn btn-light" type="button" onClick={() => setQuickRange("week")}>This week</button><button className="btn btn-light" type="button" onClick={() => setQuickRange("month")}>This month</button><label>From<input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} /></label><label>To<input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} /></label><button className="btn btn-primary" type="button" onClick={() => void loadWashRange()}>Show report</button></div>
+      <div className="admin-stats wash-report-stats"><article className="admin-stat admin-stat-blue"><span>Cars washed</span><strong>{records.length.toLocaleString("en-IN")}</strong></article><article className="admin-stat admin-stat-green"><span>Amount recorded</span><strong>₹{records.reduce((sum, record) => sum + Number(record.amount || 0), 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</strong></article></div>
+      {records.length === 0 ? <div className="admin-empty"><h3>No wash entries in this range.</h3><p>Saved entries will appear here.</p></div> : <div className="admin-table-wrap"><table className="admin-service-table wash-record-table"><thead><tr><th>Date</th><th>Service</th><th>Vehicle</th><th>Customer</th><th>Payment</th><th>Amount</th></tr></thead><tbody>{records.map(record => <tr key={record.id}><td>{dateLabel(record.served_on, "date")}</td><td>{record.service_name}</td><td>{[record.vehicle_type, record.vehicle_number].filter(Boolean).join(" · ") || "—"}</td><td>{record.customer_name || "Walk-in"}{record.customer_phone && <small className="wash-phone">{record.customer_phone}</small>}</td><td>{record.payment_method.toUpperCase()}</td><td>₹{Number(record.amount).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</td></tr>)}</tbody></table></div>}
+    </section> : tab === "bookings" ? <section className="admin-panel" aria-label="Bookings">
       <div className="admin-panel-heading"><div><span className="admin-kicker">CUSTOMER REQUESTS</span><h2>Recent bookings</h2><p>Latest 250 requests, newest submissions first.</p></div><span className="admin-panel-count">{filteredBookings.length} shown</span></div>
       <div className="admin-filters">
         <label className="admin-search">Search<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Name, phone, vehicle, service…" /></label>

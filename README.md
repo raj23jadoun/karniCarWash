@@ -32,6 +32,10 @@ The admin UI relies on RLS and `public.is_admin()`; the profile role must be cha
 
 The connected Supabase project already contains the app's bookings, services, and profiles tables. Review and run `supabase/manual_admin_access.sql` in the Supabase SQL Editor to lock down public booking reads and apply the admin-only dashboard policies; the script does not change the table schema. Add real services and their confirmed prices through the admin dashboard before customers can select them.
 
+## WhatsApp booking alerts
+
+Booking requests are saved first, then the server sends an alert to the number in `business_settings.phone_digits` through the WhatsApp Cloud API. To enable alerts, configure these server-only Vercel environment variables: `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TEMPLATE_NAME`, and `WHATSAPP_TEMPLATE_LANGUAGE` (defaults to `en_US`). The sender phone number ID and access token come from Meta's WhatsApp Cloud API setup. Create and get approval for a message template named `new_booking_alert` with seven body placeholders for customer name, phone, service, vehicle, date, time and notes. Set the template name/language to match your approved template. Keep the Cloud API sender number separate from the business recipient number in Business Settings.
+
 ## Current scope
 
 - Public service listing

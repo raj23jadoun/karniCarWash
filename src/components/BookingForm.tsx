@@ -44,17 +44,34 @@ export function BookingForm() {
       vehicle_type: form.vehicle_type.trim() || null,
       vehicle_number: form.vehicle_number.trim() || null,
       booking_at: bookingAt.toISOString(),
-      notes: form.notes.trim() || null
+      notes: form.notes.trim() || null,
+      website: ""
     };
-    const { error } = await supabase.from("bookings").insert(payload);
+    let response: Response;
+    try {
+      response = await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+    } catch {
+      setBusy(false);
+      setMessage("We could not reach the booking service. Please contact us on WhatsApp.");
+      return;
+    }
+
+    const result = await response.json().catch(() => null) as { ok?: boolean; error?: string; notificationSent?: boolean } | null;
     setBusy(false);
-    if (error) { setMessage(`We couldn’t send your request. ${error.message}`); return; }
+    if (!response.ok || !result?.ok) { setMessage(`We could not send your request. ${result?.error || "Please try again."}`); return; }
     setSuccess(true);
-    setMessage("Your request is on its way. Our team will contact you to confirm your visit.");
+    setMessage(result.notificationSent
+      ? "Your request is on its way. Our team has also been notified on WhatsApp. We will contact you to confirm your visit."
+      : "Your request is saved. Our team notification could not be delivered automatically, but we will contact you to confirm your visit.");
     setForm(emptyForm);
   }
 
   return <form className="booking-form" onSubmit={submit}>
+    <label className="booking-honeypot" aria-hidden="true">Leave this field empty<input name="website" tabIndex={-1} autoComplete="off" value="" readOnly /></label>
     {!supabaseConfigured && <div className="booking-message error" role="status">Booking is unavailable until Supabase is configured. Please contact us on WhatsApp.</div>}
     <div className="form-grid">
       <label className="field">Your name<input required minLength={2} maxLength={100} autoComplete="name" value={form.customer_name} onChange={e => update("customer_name", e.target.value)} placeholder="e.g. Aditi Sharma" /></label>
